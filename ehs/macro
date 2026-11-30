@@ -1,0 +1,664 @@
+Sub Main()
+    Call GenerarInformeEHS
+End Sub
+
+Sub GenerarInformeEHS(Optional ByVal rutaCarpetaWbFicheroFuenteEHS As String)
+
+    ' Declaracion de variables
+    Dim nombreArchivo As String
+    Dim archivoMasReciente As String
+    Dim fechaMasReciente As Date
+    Dim fso As Object
+    Dim carpeta As Object
+    Dim archivo As Object
+    Dim wbMyTeamAllLearning As Workbook
+    Dim wsOrigen As Worksheet
+    Dim wbDestino As Workbook
+    Dim wsDestino As Worksheet
+    Dim hojaActiva As Worksheet
+    Dim ultimaFilaOrigen As Long
+    Dim ultimaFilaDestino As Long
+    Dim i As Long, numeroDeColumna As Long
+    Dim userID As String
+    Dim rngFiltrado As Range
+    Dim dictCursos As Object
+    Dim informacionIdentificatoriaTrabajador As Object
+    Dim curso As String
+    Dim estado As String
+    Dim fecha As Variant
+    Dim nombre As String
+    Dim apellidos As String
+    Dim siglum As String
+    Dim manager As String
+    Dim splitValor As Variant
+    Dim celda As Range
+    Dim numeroColumnasCurriculums As Integer
+    Dim columnaEstadoEncontrada As Range
+    Dim rangoBusqueda As Range
+    Dim isExempt As Boolean
+    Dim isRegistered As Boolean
+    Dim isCompleted As Boolean
+    Dim isOtherStatus As Boolean
+    Dim curriculumNombre As String
+    Dim numeroInicioColumnaCombinadasCurriculum As Integer
+    Dim numeroColumnaStatusActualCurriculum As Integer
+    Dim debugUselessVariable As String
+    Dim cantidadDeCurriculums As Integer
+    Dim rangoInicioCabecerasCurriculumsFilaTres As Range
+    Dim pdrsCompletadoExemptPersonaActual As Integer
+    pdrsCompletadoExemptPersonaActual = 0
+    Dim ultimaCeldaColumnaTablaEHSMacro As Range
+    Dim numeroColumnaComienzoDatosCursosWsDestino As Integer
+    Dim numeroColumnaUltimaCeldaTablaEHSMacro As Integer
+    Dim numeroFilaComienzoDatosCursosWsDestino As Integer
+    Dim numeroFilaComienzoCabecerasWsDestino As Integer
+    Dim numeroDePersonasVerificadasQueExistenEnWsDestino As Integer
+    numeroDePersonasVerificadasQueExistenEnWsDestino = 0
+    Dim statusActualCurriculum As String
+    Dim statusCurriculumFinal As String
+    Dim item As Variant
+    Dim Key As Variant
+    Dim informeWB As Workbook
+    Dim plantillasResumenKPIsWB As Workbook
+    Dim pdrCompletados As Integer
+    Dim fechaActual As String
+    Dim filteredFirstRowNumber As Long
+    Dim personaExiste As Boolean
+    Dim TAOA, TAOAA, TAOAB, TAOAC, TAOAF, TAOAI, TAOAP, TAOAT, TAOAX As Integer
+    Dim completedTAOA, completedTAOAA, completedTAOAB, completedTAOAC, completedTAOAF, completedTAOAI, completedTAOAP, completedTAOAT, completedTAOAX As Integer
+    Dim expiredTAOA, expiredTAOAA, expiredTAOAB, expiredTAOAC, expiredTAOAF, expiredTAOAI, expiredTAOAP, expiredTAOAT, expiredTAOAX As Integer
+    Dim numeroPersonasTodasLaPDRsCompletadas As Integer
+    Dim numeroPDRsCompletadasExempt As Integer
+    Dim numeroPDRsCompletadasExempFormula As Integer
+    Dim numeroPDRsRegistered As Integer
+    Dim kpiCurriculumTablaYaPegada As Boolean
+    Dim numeroComienzoCabecerasCursos As Integer
+    Dim cantidadCursos As Integer
+    Dim isMacroEjecutadaDesdeMacroCurriculums As Boolean
+    
+    Application.ScreenUpdating = False
+    Application.DisplayAlerts = False
+    
+    '-----------------------------------------------------------------------------------
+    ' CARGAR USUARIOS_INACTIVOS DE LA MACRO CURRICULUMS
+    '-----------------------------------------------------------------------------------
+    Dim rutaWbMacroCurriculum As String
+    fullPathWbMacroCurriculum = "\\Spi60001.eadscasa.casa.corp\a400m san pablo\Lean_Manufacturing\10.- PCM\28. PCM\1.1.3 Macro Curriculums\Macro Curriculums.xlsm"
+    Dim wbMacroCurriculum As Workbook
+    Dim wsUsuariosInactivos As Worksheet
+    Dim lastRowUsuariosInactivos As Long
+    Dim usuariosInactivos As Object
+    Set usuariosInactivos = CreateObject("Scripting.Dictionary")
+    Dim valorColumnaInvisible As String
+    Dim valorColumnaIdUsuario As String
+    
+    ' Verificar si el libro ya está abierto
+    For Each wb In Workbooks
+        If wb.Name = "Macro Curriculums.xlsm" Then
+            Set wbMacroCurriculum = wb
+            Exit For
+        End If
+    Next wb
+
+    ' Si el libro no está abierto, abrirlo
+    If wbMacroCurriculum Is Nothing Then
+        Set wbMacroCurriculum = Workbooks.Open(fullPathWbMacroCurriculum)
+    End If
+    
+    Set wsUsuariosInactivos = wbMacroCurriculum.Sheets("Usuarios_Inactivos")
+    
+    With wsUsuariosInactivos
+        'Obtener la útima fila con datos de la columna C
+        lastRowUsuariosInactivos = .Cells(.Rows.Count, "B").End(xlUp).Row
+        
+        'Recorrer las filas para procesar los datos empezando por la fila 2 para saltarnos la cabecera
+        For filas = 2 To lastRowUsuariosInactivos
+            If .Cells(filas, "C").Value <> "" Then
+                valorColumnaIdUsuario = .Cells(filas, "C").Value
+                valorColumnaInvisible = .Cells(filas, "D").Value
+                usuariosInactivos.Add valorColumnaIdUsuario, valorColumnaInvisible
+            End If
+        Next filas
+    
+ 
+    End With
+    
+    '-----------------------------------------------------------------------------------
+    ' LIBRO ORIGEN DATOS MY TEAM ALL LEARNING
+    '-----------------------------------------------------------------------------------
+
+    If rutaCarpetaWbFicheroFuenteEHS = "" Then
+        rutaCarpetaWbFicheroFuenteEHS = "\\Spi60001.eadscasa.casa.corp\a400m san pablo\Lean_Manufacturing\10.- PCM\28. PCM\1.1.7 Macro Unificar All Learning\Output"
+        isMacroEjecutadaDesdeMacroCurriculums = False
+    Else
+        isMacroEjecutadaDesdeMacroCurriculums = True
+    End If
+    
+    ' Buscar el archivo m?s reciente que comience con "My_Team_All_Learning"
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set carpeta = fso.GetFolder(rutaCarpetaWbFicheroFuenteEHS)
+    fechaMasReciente = #1/1/1900#
+    archivoMasReciente = ""
+
+    For Each archivo In carpeta.Files
+        If fso.GetBaseName(archivo.Name) Like "My Team All Learning*" Then
+            If archivo.DateCreated > fechaMasReciente Then
+                fechaMasReciente = archivo.DateCreated
+                archivoMasReciente = archivo.Path
+            End If
+        End If
+    Next archivo
+
+    ' Verificar si se encontr? el archivo
+    If archivoMasReciente = "" Then
+        MsgBox "No se encontró ningún archivo que comience con 'My_Team_All_Learning' en la rutaCarpetaWbFicheroFuenteEHS especificada.", vbExclamation
+     Exit Sub
+    End If
+
+    'Abrir el libro de origen
+    Set wbMyTeamAllLearning = Workbooks.Open(archivoMasReciente, ReadOnly:=True)
+    Set wsOrigen = wbMyTeamAllLearning.Sheets(1) ' Asumiendo que los datos est?n en la primera hoja
+    
+    '-----------------------------------------------------------------------------------
+    ' PROCESADO DE DATOS
+    '-----------------------------------------------------------------------------------
+
+    ' Guardamos el libro de esta macro en una variable porque es donde se encuentran las hojas a rellenar
+    Set wbDestino = ThisWorkbook
+
+    'Realizamos todo el proceso por cada hoja que haya, que serán las diferentes plantillas que existan para diferentes cursos
+    For Each wsDestino In ThisWorkbook.Worksheets
+
+        'Si es la hoja donde ejecutamos la macro, nos la saltamos
+        If wsDestino.Name <> "MENÚ" And wsDestino.Name <> "Resumen EHS" Then
+
+            ' Obtener la ?ltima fila con datos en el origen
+            ultimaFilaOrigen = wsOrigen.Cells(wsOrigen.Rows.Count, "A").End(xlUp).Row
+
+            ' Obtener la ?ltima fila con datos en la hoja de destino
+            ultimaFilaDestino = wsDestino.Cells(wsDestino.Rows.Count, "A").End(xlUp).Row
+
+            'Fijamos el numero de columna en la que empiezan las cabeceras de los estados de los curriculums
+            numeroColumnaComienzoDatosCursosWsDestino = 6
+            'Fijamos el numero de fila en el que empiezan los datos de la tabla
+            numeroFilaComienzoDatosCursosWsDestino = 4
+
+            'Fijamos el n?mero de fila en el que comienzan las cabeceras
+            numeroFilaComienzoCabecerasWsDestino = 3
+
+            'Guardamos tambi?n el rango donde empieza las cabeceras de los estados curriculum
+            wsDestino.Activate
+            Set rangoInicioCabecerasCurriculumsFilaTres = wsDestino.Cells(numeroFilaComienzoCabecerasWsDestino, numeroColumnaComienzoDatosCursosWsDestino)
+
+            'Obtenemos la ultima columna de la tabla para realizar otras operaciones con este numero
+            numeroColumnaUltimaCeldaTablaEHSMacro = wsDestino.Rows(3).Find(What:="*", LookIn:=xlFormulas, SearchOrder:=xlByColumns, SearchDirection:=xlPrevious).Column
+            
+            'Limpiamos los datos anteriores
+            wsDestino.Range(Cells(numeroFilaComienzoDatosCursosWsDestino, numeroColumnaComienzoDatosCursosWsDestino), Cells(ultimaFilaDestino, 500)).ClearContents
+            wsDestino.Range("A4", wsDestino.Cells(ultimaFilaDestino, 80)).Interior.Color = vbWhite
+
+            'Definimos la fila y columna en la que buscaremos el nombre de la cabecera que represente el status para ese curriculum (Tiene que tener el mismo nombre que en la fila 1)
+            Set rangoBusqueda = wsDestino.Range("E3").EntireRow
+            
+            wsDestino.Activate 'La activamos porque a pesar de almacenar el rango de busqueda incluyendo el nombre de la hoja, no la referencia bien
+            
+            'Obtenemos el n?mero de curriculus que hay desplazandonos a la derecha desde el rangoBusqueda establecido y encontremos Estado
+            Set columnaEstadoEncontrada = rangoBusqueda.Find(What:="Estado", LookIn:=xlValues, LookAt:=xlWhole)
+            
+            'Obtener el número de columna en el que empiezan las cabeceras de los cursos por primera vez para otras operaciones
+            numeroComienzoCabecerasCursos = columnaEstadoEncontrada.Offset(-1, 0).Column ' Columna E
+            
+            'La diferencia de columnas será la cantidad de PDRs que hay (curriculums)
+            cantidadDeCurriculums = columnaEstadoEncontrada.Column - rangoInicioCabecerasCurriculumsFilaTres.Column
+            
+            'Numero de cursos que se están analizando
+            cantidadCursos = (numeroColumnaUltimaCeldaTablaEHSMacro - numeroComienzoCabecerasCursos) / 2 'Divimos entre 2 porque cada curso ocupa dos columnas
+
+            ' Recorremos la lista de personas empezando por la fila marcada en la variable i
+            For i = 4 To ultimaFilaDestino
+
+                ' Obtener el User ID de la columna C
+                userID = wsDestino.Cells(i, "C").Value
+                
+                'Si la celda de ID usuario está vacia
+                If userID <> "" Then
+                
+                    'Comprobar nuevamente si el ID de la persona está en la lista de usuarios inactivos pero con el valor "No" para pintarle el nombre y apellidos en rojo
+                    If usuariosInactivos.Exists(userID) Then
+                        valorInvisible = usuariosInactivos(userID)
+                        If valorInvisible = "No" Then
+                            wsDestino.Cells(i, "A").Font.Color = RGB(255, 0, 0)
+                            wsDestino.Cells(i, "B").Font.Color = RGB(255, 0, 0)
+                        End If
+                    End If
+
+                    ' Filtrar los datos de origen por User ID en la columna S
+                    With wsOrigen
+                        .AutoFilterMode = False
+                        .Range("A1").AutoFilter Field:=19, Criteria1:=userID ' Columna S es la 19
+                        
+                        On Error Resume Next
+                        'Obtener nuevamente la última fila con datos en My Team All Learning
+                         ultimaFilaOrigen = wsOrigen.Cells(wsOrigen.Rows.Count, "A").End(xlUp).Row
+                        'Obtenemos la informaci?n que identifica al trabajador
+                        filteredFirstRowNumber = .Range(.Cells(2, 1), .Cells(ultimaFilaOrigen, 25)).SpecialCells(xlCellTypeVisible).Row
+                        'Si la primera fila est? vacia significa que no hay ninguna informaci?n, As? que ponemos el valor de todas las filas que quer?amos analizar como Empty
+                        If filteredFirstRowNumber = 1 Then
+                            MsgBox "El ID de usuario " & userID & ", fila " & i & " ,no existe en My Team All Learning"
+                        Else
+                            Dim filteredRow As Variant
+
+                            'Si hay informaci?n metemos la informaci?n de la fila en la variable
+                            filteredRow = .Range(.Cells(filteredFirstRowNumber, 1), .Cells(filteredFirstRowNumber, 25)).SpecialCells(xlCellTypeVisible).Value
+
+                            'Extraemos cada dato
+                            nombre = filteredRow(1, 2) '"User First Name"
+                            apellidos = filteredRow(1, 1) '"User Last Name"
+                            siglum = Split(filteredRow(1, 18), " \ ")(1) ' "User supervisory que solo se recogerá el siglum"
+                            manager = filteredRow(1, 20) ' "Manager"
+
+                            numeroDePersonasVerificadasQueExistenEnWsDestino = numeroDePersonasVerificadasQueExistenEnWsDestino + 1
+                            personaExiste = True
+                        
+                        End If
+                        On Error GoTo 0
+
+                    End With
+
+                    If personaExiste = True Then
+                        
+                        'Rellenamos la informaci?n que identifica al trabajador
+                        wsDestino.Cells(i, 1) = apellidos
+                        wsDestino.Cells(i, 2) = nombre
+                        wsDestino.Cells(i, 4) = siglum
+                        wsDestino.Cells(i, 5) = manager
+
+
+                        ' Crear un diccionario para almacenar los cursos y sus estados/fechas
+                        Set dictCursos = CreateObject("Scripting.Dictionary")
+                        
+                        'Obtener el n?mero de columna en el que empiezan las cabeceras de los cursos
+                        'Hay que hacerlo aquí para volver a recuperar la columna en la que empiezan los cursos
+                        'y vuelva a recorrerlos todos
+                        numeroDeColumna = columnaEstadoEncontrada.Offset(-1, 0).Column ' Columna E
+                        
+                        'Obtener el nombre de la primera cabecera de un curso
+                        curso = wsDestino.Cells(2, numeroDeColumna).Value
+
+                        'Recorremos la fila 2 que es donde están los cursos que se van a buscar en My Team All Learning
+                        Do While wsDestino.Cells(2, numeroDeColumna).Value <> ""
+
+                            'En este bucle se van desplazando las columnas ver los cursos de las cabeceras,
+                            'si no volvemos a extraer el valor para curso hasta que se quede vacio, se convierte en un bucle infinito
+                            curso = wsDestino.Cells(2, numeroDeColumna).Value
+
+                            'Filtrar My Team All Learning por el curso en la columna E Training title
+                            With wsOrigen
+                                .Range("A1").AutoFilter Field:=5, Criteria1:=curso ' Columna E es la 5
+
+                                ' Verificar si hay datos despu?s del filtro
+                                On Error Resume Next
+                                Set rngFiltrado = .AutoFilter.Range.SpecialCells(xlCellTypeVisible)
+                                On Error GoTo 0
+
+                                    If Not rngFiltrado Is Nothing Then
+
+                                        Dim fila As Range
+
+                                        'Variables para determinar el estado y la fecha
+                                        Dim estadosEncontrados As Collection
+                                        Set estadosEncontrados = New Collection
+
+                                        For Each fila In rngFiltrado.Rows
+                                            
+                                            If fila.Row <> 1 Then ' Evitar la cabecera
+                                                'Obtener informaci?n del curso relacionada con el empleado
+                                                estadosEncontrados.Add Array( _
+                                                fila.Cells(1, "F").Value, _
+                                                fila.Cells(1, "J").Value, _
+                                                fila.Cells(1, "K").Value, _
+                                                fila.Cells(1, "G").Value, _
+                                                fila.Cells(1, "H").Value)
+
+                                                'fila.Cells(1, "F").Value, ("Training status" el status del usuario para el curso analizado en ese momento) Item 0
+                                                'fila.Cells(1, "J").Value, ("Training starting date" si el status es Registered) Item 1
+                                                'fila.Cells(1, "K").Value, ("Training end date" si el status es Completed) Item 2
+                                                'fila.Cells(1, "G").Value, ("Last training record status change date" si el status no es ni registered ni completed") Item 3
+                                                'fila.Cells(1, "H").Value ("Completed date" Si no hay ni J ni K y es registered o completed el status) Item 4
+                                            End If
+
+                                        Next fila
+
+                                    End If
+
+                                    ' Determinar el estado y la fecha seg?n la prioridad
+                                    estado = ""
+                                    fecha = 0
+
+                                    Dim maxFecha As Date
+                                    maxFecha = #1/1/1900#
+
+                                    Dim status As String
+                                    Dim fechaRegistro As Date, fechaCompleto As Date, fechaExento As Date, fechaUltimo As Date
+
+                                    fechaRegistro = 0
+                                    fechaCompleto = 0
+                                    fechaExento = 0
+                                    fechaUltimo = 0
+
+                                    For Each item In estadosEncontrados
+
+                                        status = Trim(item(0))
+
+                                        If status = "Completed" Then
+                                            If item(2) <> "" Then
+                                                fechaCompleto = CDate(item(2))
+                                            ElseIf item(4) <> "" Then
+                                                fechaCompleto = CDate(item(4))
+                                            End If
+                                        ElseIf status = "Registered" Then
+                                            If item(1) <> "" Then
+                                                fechaRegistro = CDate(item(1))
+                                            ElseIf item(4) <> "" Then
+                                                fechaRegistro = CDate(item(4))
+                                            End If
+                                        Else
+                                            ' Asignar fecha para otros estados
+                                            If item(3) <> "" Then
+                                                If CDate(item(3)) > fechaUltimo Then
+                                                    fechaUltimo = CDate(item(3))
+                                                End If
+                                            End If
+                                        End If
+                                    Next item
+
+                                    ' Asignar el estado y la fecha seg?n la prioridad
+                                    If fechaCompleto > #1/1/1900# Then
+                                        estado = "Completed"
+                                        fecha = Split(fechaCompleto, " ")(0)
+                                    ElseIf fechaRegistro > #1/1/1900# Then
+                                        estado = "Registered"
+                                        fecha = Split(fechaRegistro, " ")(0)
+                                    ElseIf fechaUltimo > #1/1/1900# Then
+                                        ' Asignar fecha formateda y otros estados
+                                        estado = estadosEncontrados(1)(0)
+                                        fecha = Split(fechaUltimo, " ")(0)
+                                    Else
+                                        'Si no hubo informaci?n para el curso de esa persona
+                                        estado = ""
+                                        fecha = ""
+                                    End If
+
+                                    ' Almacenar en el diccionario
+                                    dictCursos.Add numeroDeColumna, Array(estado, fecha)
+
+                                End With
+
+
+                            numeroDeColumna = numeroDeColumna + 2 ' Avanzar a la siguiente pareja de columnas con la cabecera del siguiente curso si lo hay
+
+                        Loop
+                        
+                        
+                        
+                        'Escribir los valores de estado y fecha de los cursos para la persona del número de fila en la variable i
+                        For Each Key In dictCursos.Keys
+
+                            status = dictCursos(Key)(0) ' Estado curso
+                            fecha = dictCursos(Key)(1) ' Fecha curso
+
+                            'Obtenemos el n?mero de columna en el que empiezan las celdas combinadas en la fila 1 para la cabecera con el nombre del curriculum
+                            numeroInicioColumnaCombinadasCurriculum = wsDestino.Cells(1, Key).MergeArea.Cells(1, 1).Column
+
+                            'Con el n?mero de columna en el que empiezan las celdas combinadas de la cabecera del curriculum, obtenemos el nombre
+                            curriculumNombre = wsDestino.Cells(1, numeroInicioColumnaCombinadasCurriculum).Value
+
+                            'Buscamos el n?mero de columna en la fila 3 donde se encuentra el curriculum que se est? analizando ahora mismo
+                            numeroColumnaStatusActualCurriculum = rangoBusqueda.Find(What:=curriculumNombre, LookIn:=xlValues, LookAt:=xlWhole).Column
+
+                            'Guardamos el estado actual del curriculum
+                            statusActualCurriculum = wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value
+
+                            If statusActualCurriculum = "" Then
+                                wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = "Pending"
+                                statusActualCurriculum = wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value
+                                wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = RGB(255, 165, 0)
+                            End If
+
+                            If status <> "" Then
+
+                                '-----Informaci?n para las celdas del curso-----
+
+                                wsDestino.Cells(i, Key).Value = status 'Estado del curso
+
+                                'No queremos la fecha de Exempt
+                                If status = "Exempt" Then
+                                    wsDestino.Cells(i, Key + 1).Value = "" 'Celda de la fecha
+                                Else
+                                    Dim fechaDate As Date
+                                    fechaDate = CDate(fecha)
+                                    wsDestino.Cells(i, Key + 1).Value = fechaDate
+                                    wsDestino.Cells(i, Key + 1).NumberFormat = "dd/mm/yyyy" 'Celda de la fecha
+                                End If
+
+                                '--------------------------------------------------------
+
+                                'Decidimos el status del Curriculum analizado en este momento
+
+                                If status = "Completed" And _
+                                    statusActualCurriculum <> "Completed" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = vbGreen
+
+
+                                ElseIf status = "Completed (Equivalent)" And _
+                                    statusActualCurriculum <> "Completed" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = vbGreen
+
+                                ElseIf status = "Exempt" And _
+                                    statusActualCurriculum <> "Completed" And _
+                                    statusActualCurriculum <> "Completed (Equivalent)" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = vbGreen
+
+                                ElseIf status = "Registered" And _
+                                    statusActualCurriculum <> "Completed" And _
+                                    statusActualCurriculum <> "Completed (Equivalent)" And _
+                                    statusActualCurriculum <> "Exempt" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = RGB(255, 255, 0)
+
+                                ElseIf status = "Approved" And _
+                                    statusActualCurriculum <> "Completed" And _
+                                    statusActualCurriculum <> "Completed (Equivalent)" And _
+                                    statusActualCurriculum <> "Exempt" And _
+                                    statusActualCurriculum <> "Registered" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = RGB(211, 211, 211)
+
+                                ElseIf status = "Withdrawn" And _
+                                    statusActualCurriculum <> "Completed" And _
+                                    statusActualCurriculum <> "Completed (Equivalent)" And _
+                                    statusActualCurriculum <> "Exempt" And _
+                                    statusActualCurriculum <> "Registered" And _
+                                    statusActualCurriculum <> "Approved" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = RGB(211, 211, 211)
+
+                                ElseIf status = "Waitlisted" And _
+                                    statusActualCurriculum <> "Completed" And _
+                                    statusActualCurriculum <> "Completed (Equivalent)" And _
+                                    statusActualCurriculum <> "Exempt" And _
+                                    statusActualCurriculum <> "Registered" And _
+                                    statusActualCurriculum <> "Approved" And _
+                                    statusActualCurriculum <> "Withdrawn" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = RGB(211, 211, 211)
+
+                                ElseIf statusActualCurriculum = "Pending" And _
+                                    statusActualCurriculum <> "Completed" And _
+                                    statusActualCurriculum <> "Completed (Equivalent)" And _
+                                    statusActualCurriculum <> "Exempt" And _
+                                    statusActualCurriculum <> "Registered" And _
+                                    statusActualCurriculum <> "Approved" And _
+                                    statusActualCurriculum <> "Withdrawn" And _
+                                    statusActualCurriculum <> "Waitlisted" Then
+
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Value = status
+                                    wsDestino.Cells(i, numeroColumnaStatusActualCurriculum).Interior.Color = RGB(211, 211, 211)
+
+                                End If
+
+                            End If
+
+                        Next Key
+
+                        'Limpieza
+                        Set dictCursos = Nothing
+                        Set rngFiltrado = Nothing
+
+                        'Recorremos el estado de los curriculums que hay para cada fila
+                        Dim curriculum As Integer
+                        curriculum = 0
+                        pdrsCompletadoExemptPersonaActual = 0
+
+                        For curriculum = 0 To (cantidadDeCurriculums - 1)
+                            statusCurriculumFinal = wsDestino.Cells(i, (numeroColumnaComienzoDatosCursosWsDestino + curriculum))
+
+                            If statusCurriculumFinal = "Completed" Or statusCurriculumFinal = "Completed (Equivalent)" Or statusCurriculumFinal = "Exempt" Then
+                                pdrsCompletadoExemptPersonaActual = pdrsCompletadoExemptPersonaActual + 1
+                                numeroPDRsCompletadasExempt = numeroPDRsCompletadasExempt + 1
+                                
+                            ElseIf statusCurriculumFinal = "Registered" Then
+                                numeroPDRsRegistered = numeroPDRsRegistered + 1
+                            End If
+
+                        Next curriculum
+                        
+                        'Aqui determinamos si la fila de la persona se va a pintar entera de verde
+                        If pdrsCompletadoExemptPersonaActual = cantidadDeCurriculums Then
+                            With wsDestino
+                                .Range(.Cells(i, 1), .Cells(i, numeroColumnaUltimaCeldaTablaEHSMacro)).Interior.Color = vbGreen
+                            End With
+                        End If
+
+                    End If
+                End If
+            Next i
+            
+             '-------PDR EHS MOD 1,2 y MOD 1,2,3,4---------
+            If wsDestino.Name = "EHS MOD 1,2" Or wsDestino.Name = "EHS MOD 1,2,3,4" Then
+                Dim resumenEHS As Worksheet
+                
+                If kpiCurriculumTablaYaPegada = False Then
+                
+                    'Creamos un libro para el informe
+                    Set informeWB = Workbooks.Add
+                    
+                    'Copiamos al libro del informe para esta PDR, la hoja con la plantilla de los KPI de Resumen EHS MOD 1,2
+                    ThisWorkbook.Sheets("Resumen EHS").Copy Before:=informeWB.Sheets(1)
+                    
+                    Set resumenEHS = informeWB.Sheets("Resumen EHS")
+                    
+                    'Borramos hoja por defecto al crear un libro
+                    informeWB.Sheets("Hoja1").Delete
+                    
+                    'Marcamos que ya hemos pegado la hoja resumen ehs
+                    kpiCurriculumTablaYaPegada = True
+                    
+                End If
+                
+                If wsDestino.Name = "EHS MOD 1,2" Then
+                    
+                    'Copiamos la hoja donde se ha generado la información en la macro de EHS al informe
+                    ThisWorkbook.Sheets(wsDestino.Name).Copy After:=informeWB.Sheets(informeWB.Sheets.Count)
+                    
+                    'Pegamos los valores para el KPI de EHS MOD 1,2
+                    
+                    'Total Trainings
+                    'resumenEHS.Cells(11, "C").Value = cantidadDeCurriculums * numeroDePersonasVerificadasQueExistenEnWsDestino
+                    
+                    'CON FORMULA (Se hace con formula por si Jose Luis quiere en el informe cambiar a mano el status de alguien)
+                    With wsDestino
+                         resumenEHS.Cells(12, "C").Value = "=COUNTIFS('" & .Name & "'!" & .Range(.Cells(numeroFilaComienzoDatosCursosWsDestino, "F"), .Cells(numeroDePersonasVerificadasQueExistenEnWsDestino + numeroFilaComienzoDatosCursosWsDestino, "G")).Address & ",""" & "Completed" & """) +" & _
+                                "COUNTIFS('" & .Name & "'!" & .Range(.Cells(numeroFilaComienzoDatosCursosWsDestino, "F"), .Cells(numeroDePersonasVerificadasQueExistenEnWsDestino + numeroFilaComienzoDatosCursosWsDestino, "G")).Address & ",""" & "Exempt" & """)"
+                    End With
+                        
+                ElseIf wsDestino.Name = "EHS MOD 1,2,3,4" Then
+                
+                    'Pegamos la hoja con los datos de la PDR
+                    ThisWorkbook.Sheets(wsDestino.Name).Copy After:=informeWB.Sheets(informeWB.Sheets.Count)
+                    
+                    'Total Trainings 2024 REVISAR
+                    'resumenEHS.Cells(4, "C").Value = 2 * numeroDePersonasVerificadasQueExistenEnWsDestino
+                    
+                    'Total Trainings 2025 REVISAR
+                    'resumenEHS.Cells(4, "D").Value = 2 * numeroDePersonasVerificadasQueExistenEnWsDestino
+                    
+                End If
+            End If
+            
+        End If
+        
+    Next wsDestino
+    
+    '------------------------------------------------------------------------------------------------------------------------------------------------------------------
+    'GUARDAMOS EL INFORME TENIENDO EN CUENTA QUE YA EXISTA UNO CON EL MISMO NOMBRE
+    '-----------------------------------------------------------------------------------------------------------------------------------------------------------------
+    Dim nombreInforme As String
+    Dim extensionInforme As String
+    Dim rutaCarpetaInformes As String
+    Dim rutaAbsoluta As String
+    Dim numeroArchivoConMismoNombre As Integer
+    
+    'Escojemos el nombre del libro con los resultados de la macro y la ruta en la que se va a guardar
+    nombreInforme = "TAOA EHS " & Application.WorksheetFunction.Text(Date, "mmm.dd.yyyy")
+    extensionInforme = ".xlsx"
+    rutaCarpetaInformes = ThisWorkbook.Path & "\Informes\"
+    rutaAbsoluta = rutaCarpetaInformes & nombreInforme & extensionInforme
+    numeroArchivoConMismoNombre = 0
+    
+    'Si existe la carpeta Informes en la ruta donde est? la macro, lo exportar? ah?, si no, crear? la carpeta Informes
+    If Dir(rutaCarpetaInformes, vbDirectory) = "" Then
+        MkDir rutaCarpetaInformes
+    End If
+    
+    On Error Resume Next
+    
+    'Cerramos el libro de My Team All Learning porque ya se han analizado y extraido los datos del archivo fuente
+    wbMyTeamAllLearning.Close SaveChanges:=False
+    
+     ' Verifica si el archivo ya existe
+    Do While Dir(rutaAbsoluta) <> ""
+        numeroArchivoConMismoNombre = numeroArchivoConMismoNombre + 1
+        rutaAbsoluta = rutaCarpetaInformes & nombreInforme & " (" & numeroArchivoConMismoNombre & ")" & extensionInforme
+    Loop
+    
+    'Guardamos y cerramos el libro del informe con el nombre y otros detalles en la ruta que en el código anterior hemos fijado, (ruta raiz de la macro/Informes)
+    informeWB.SaveAs Filename:=rutaAbsoluta, FileFormat:=xlOpenXMLWorkbook
+    'informeWB.Close SaveChanges:=False
+    
+    On Error GoTo 0
+    
+    'Volvemos a activar para que se vea que está ocurriendo en los libros de excel
+    'y que se muestren las alertas antes de guardar y exportar el informe por si existe ya uno con esa fecha, que nos avise
+    Application.ScreenUpdating = True
+    Application.DisplayAlerts = True
+    
+    'Cerramos y guardamos el libro desde el que NO se ha ejecutado la macro
+    If isMacroEjecutadaDesdeMacroCurriculums Then
+        ThisWorkbook.Close SaveChanges:=True
+    Else
+        wbMacroCurriculum.Close SaveChanges:=False
+        MsgBox ("Ejecución finalizada e informe guardado en la carpeta Informes que está en la carpeta de esta Macro")
+    End If
+    
+End Sub
