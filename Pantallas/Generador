@@ -1,0 +1,311 @@
+Option Explicit
+
+' MACRO PRINCIPAL LLAMADA POR EL LANZADOR VBS
+Sub EjecutarProcesoDiarioAutomatico()
+    Dim fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    
+    ' --- CONFIGURACIÓN DE RUTAS (Ajusta tus carpetas aquí) ---
+    Dim rutaZINF As String, ruta1035 As String, rutaSalida As String, rutaHistorial As String
+    rutaZINF = "\\Spi60001\a400m\Planificacion\PRRM\ZINF_DEPURADA\"
+    ruta1035 = "\\Spi60001\a400m\Planificacion\SAP_ZGRADO\"
+    rutaSalida = "\\Spi60001.eadscasa.casa.corp\a400m san pablo\Lean_Manufacturing\P&I\Extractos SAP TDM\Extractos SAP\"
+    rutaHistorial = rutaSalida & "historicos\"
+    
+    ' Asegurar barras invertidas
+    If Right(rutaZINF, 1) <> "\" Then rutaZINF = rutaZINF & "\"
+    If Right(ruta1035, 1) <> "\" Then ruta1035 = ruta1035 & "\"
+    If Right(rutaSalida, 1) <> "\" Then rutaSalida = rutaSalida & "\"
+    If Right(rutaHistorial, 1) <> "\" Then rutaHistorial = rutaHistorial & "\"
+    
+    ' Crear carpeta de históricos si no existe
+    If Not fso.FolderExists(rutaHistorial) Then fso.CreateFolder (rutaHistorial)
+    
+    RegistrarLog "=== INICIO DE PROCESO AUTOMÁTICO (09:30 AM) ===", rutaSalida
+    
+    ' BLINDAJE DE ALERTAS
+    Application.ScreenUpdating = False
+    Application.DisplayAlerts = False
+    Application.Calculation = xlCalculationManual
+    Application.EnableEvents = False
+    
+    ' --- PASO 1: EVACUAR ARCHIVOS ANTERIORES AL HISTÓRICO ---
+    Dim nombreArchivo As String
+    nombreArchivo = Dir(rutaSalida & "ZGRADO_Depurada_MSN*.xlsx")
+    Do While nombreArchivo <> ""
+        On Error Resume Next
+        If fso.FileExists(rutaHistorial & nombreArchivo) Then fso.DeleteFile (rutaHistorial & nombreArchivo)
+        fso.MoveFile rutaSalida & nombreArchivo, rutaHistorial & nombreArchivo
+        On Error GoTo 0
+        nombreArchivo = Dir()
+    Loop
+    RegistrarLog "Fase 1: Archivos del día anterior evacuados a la subcarpeta de históricos.", rutaSalida
+    
+    ' --- PASO 2: DETECTAR AVIONES ACTIVOS HOY EN ZINF ---
+    Dim listaAvionesActivos As Object
+    Set listaAvionesActivos = CreateObject("Scripting.Dictionary")
+    Dim listaZINF As New Collection
+    
+    nombreArchivo = Dir(rutaZINF & "depurada_ZINF_*")
+    Do While nombreArchivo <> ""
+        Dim ext As String: ext = LCase(Mid(nombreArchivo, InStrRev(nombreArchivo, ".") + 1))
+        If ext = "xlsm" Or ext = "xlsx" Or ext = "xls" Then
+            listaZINF.Add nombreArchivo
+            ' Extraer código de avión
+            Dim msnCodigo As String
+            msnCodigo = Mid(Left(nombreArchivo, InStrRev(nombreArchivo, ".") - 1), 15)
+            Dim msnLimpio As String: msnLimpio = CStr(Val(msnCodigo))
+            If Not listaAvionesActivos.Exists(msnLimpio) Then listaAvionesActivos.Add msnLimpio, True
+        End If
+        nombreArchivo = Dir()
+    Loop
+    
+    ' --- PASO 3: PROCESAR CRUCES DEL DÍA ---
+    Dim elemento As Variant, rutaCompleta1035 As String
+    Dim contadorProcesados As Long: contadorProcesados = 0
+    
+    For Each elemento In listaZINF
+        Dim archivoNombreZINF As String: archivoNombreZINF = CStr(elemento)
+        Dim nombreBase As String: nombreBase = Left(archivoNombreZINF, InStrRev(archivoNombreZINF, ".") - 1)
+        Dim codigoAvion As String: codigoAvion = Mid(nombreBase, 15)
+        
+        rutaCompleta1035 = Obtener1035MasReciente(ruta1035, codigoAvion)
+        
+        If rutaCompleta1035 <> "" Then
+            Dim exito As Boolean
+            exito = ProcesarCruceNucleo(rutaZINF & archivoNombreZINF, rutaCompleta1035, rutaSalida, codigoAvion)
+            If exito Then contadorProcesados = contadorProcesados + 1
+        Else
+            RegistrarLog "ADVERTENCIA: No se encontró archivo 1035 válido para el avión MSN " & codigoAvion, rutaSalida
+        End If
+    Next elemento
+    
+    RegistrarLog "Fase 2: Cruce finalizado. Se han generado " & contadorProcesados & " nuevos extractos diarios.", rutaSalida
+    
+    ' --- PASO 4: CONTROL INTELIGENTE DE CAPACIDAD EN HISTÓRICOS ---
+    PurgarCarpetaHistoricos rutaHistorial, listaAvionesActivos, rutaSalida
+    
+    ' RESTAURAR ENTORNO EXCEL
+    Application.ScreenUpdating = True
+    Application.DisplayAlerts = True
+    Application.Calculation = xlCalculationAutomatic
+    Application.EnableEvents = True
+    
+    RegistrarLog "=== FIN DE PROCESO AUTOMÁTICO COMPLETO ===", rutaSalida
+End Sub
+
+' MOTOR DE CRUCE ADAPTADO: CRUCE POR ORDEN + OPERACIÓN + MATERIAL
+Private Function ProcesarCruceNucleo(rutaZINF As String, ruta1035 As String, rutaSalida As String, codigoAvion As String) As Boolean
+    ProcesarCruceNucleo = False
+    Dim wbZINF As Workbook, wb1035 As Workbook
+    Dim wsZINF As Worksheet, ws1035 As Worksheet
+    
+    Set wbZINF = Workbooks.Open(Filename:=rutaZINF, ReadOnly:=True, UpdateLinks:=0, Local:=True)
+    Set wsZINF = wbZINF.Sheets(1)
+    Set wb1035 = Workbooks.Open(Filename:=ruta1035, ReadOnly:=True, UpdateLinks:=0, Local:=True)
+    Set ws1035 = wb1035.Sheets(1)
+    
+    Dim uFilaZINF As Long: uFilaZINF = wsZINF.Cells(wsZINF.Rows.Count, "B").End(xlUp).Row
+    Dim uColZINF As Long: uColZINF = wsZINF.Cells(1, wsZINF.Columns.Count).End(xlToLeft).Column
+    Dim uFila1035 As Long: uFila1035 = ws1035.Cells(ws1035.Rows.Count, "B").End(xlUp).Row
+    Dim uCol1035 As Long: uCol1035 = ws1035.Cells(1, ws1035.Columns.Count).End(xlToLeft).Column
+    
+    Dim colLecturaZINF As Long: colLecturaZINF = IIf(uColZINF < 76, 76, uColZINF)
+    Dim colLectura1035 As Long: colLectura1035 = IIf(uCol1035 < 60, 60, uCol1035)
+    
+    If uFilaZINF < 2 Or uFila1035 < 2 Then
+        wbZINF.Close False: wb1035.Close False: Exit Function
+    End If
+    
+    Dim arrZINF As Variant, arr1035 As Variant
+    arrZINF = wsZINF.Range(wsZINF.Cells(1, 1), wsZINF.Cells(uFilaZINF, colLecturaZINF)).Value
+    arr1035 = ws1035.Range(ws1035.Cells(1, 1), ws1035.Cells(uFila1035, colLectura1035)).Value
+    wbZINF.Close False: wb1035.Close False
+    
+    Dim dic1035 As Object: Set dic1035 = CreateObject("Scripting.Dictionary")
+    Dim i As Long, j As Long, llave As String
+    Dim woClean As String, opClean As String, matClean As String
+    
+    ' --- INDEXACIÓN 1035 (3 LLAVES RESTAURADAS) ---
+    For i = 2 To UBound(arr1035, 1)
+        woClean = LimpiarElementoLlave(arr1035(i, 3))   ' C (Orden)
+        opClean = LimpiarElementoLlave(arr1035(i, 4))   ' D (Operación)
+        matClean = LimpiarElementoLlave(arr1035(i, 15)) ' O (Material)
+        
+        llave = woClean & "|" & opClean & "|" & matClean
+        
+        If llave <> "||" And Not dic1035.Exists(llave) Then
+            dic1035.Add llave, i
+        End If
+    Next i
+    
+    Dim totalColumnasSalida As Long: totalColumnasSalida = 79
+    Dim arrSalida As Variant: ReDim arrSalida(1 To UBound(arrZINF, 1), 1 To totalColumnasSalida)
+    
+    For j = 1 To 76: arrSalida(1, j) = arrZINF(1, j): Next j
+    arrSalida(1, 77) = arr1035(1, 57) ' BE
+    arrSalida(1, 78) = arr1035(1, 60) ' BH (Horas)
+    arrSalida(1, 79) = arr1035(1, 19) ' S (Incurrido)
+    
+    Dim filaDestino As Long: filaDestino = 1
+    Dim fila1035 As Long
+    
+    ' --- CRUCE LÓGICO DE 3 LLAVES ---
+    For i = 2 To UBound(arrZINF, 1)
+        woClean = LimpiarElementoLlave(arrZINF(i, 2))   ' B (Work Order)
+        opClean = LimpiarElementoLlave(arrZINF(i, 11))  ' K (Operación)
+        matClean = LimpiarElementoLlave(arrZINF(i, 3))  ' C (Material)
+        
+        llave = woClean & "|" & opClean & "|" & matClean
+        
+        If dic1035.Exists(llave) Then
+            filaDestino = filaDestino + 1
+            fila1035 = dic1035(llave)
+            For j = 1 To 76: arrSalida(filaDestino, j) = arrZINF(i, j): Next j
+            arrSalida(filaDestino, 77) = arr1035(fila1035, 57)
+            arrSalida(filaDestino, 78) = arr1035(fila1035, 60)
+            arrSalida(filaDestino, 79) = arr1035(fila1035, 19)
+        End If
+    Next i
+    
+    ' CONSTRUIR NUEVO LIBRO
+    If filaDestino > 1 Then
+        Dim wbNuevo As Workbook, wsNuevo As Worksheet
+        Set wbNuevo = Workbooks.Add(xlWBATWorksheet)
+        Set wsNuevo = wbNuevo.Sheets(1)
+        
+        wsNuevo.Columns(20).NumberFormat = "@" ' Columna T estricta Texto
+        wsNuevo.Columns(78).NumberFormat = "General"
+        wsNuevo.Columns(79).NumberFormat = "General"
+        
+        wsNuevo.Range("A1").Resize(filaDestino, totalColumnasSalida).Value = arrSalida
+        wsNuevo.Name = "ZGRADO_DEPURADA"
+        wsNuevo.Columns.AutoFit
+        
+        Dim msnLimpio As String: msnLimpio = CStr(Val(codigoAvion))
+        
+        ' FORMATO SOLICITADO: ZGRADO_Depurada_MSNXXX_DDMMAA.xlsx
+        wbNuevo.SaveAs Filename:=rutaSalida & "ZGRADO_Depurada_MSN" & msnLimpio & "_" & Format(Date, "ddmmyy") & ".xlsx", FileFormat:=xlOpenXMLWorkbook
+        wbNuevo.Close False
+        ProcesarCruceNucleo = True
+    End If
+End Function
+
+' CEREBRO DE GESTIÓN INTELIGENTE DEL HISTÓRICO
+Private Sub PurgarCarpetaHistoricos(rutaHistorial As String, listaActivos As Object, rutaSalida As String)
+    Dim fso As Object: Set fso = CreateObject("Scripting.FileSystemObject")
+    Dim dicGrupos As Object: Set dicGrupos = CreateObject("Scripting.Dictionary")
+    Dim nombreArchivo As String, token() As String, msn As String, strFecha As String
+    
+    nombreArchivo = Dir(rutaHistorial & "ZGRADO_Depurada_MSN*.xlsx")
+    
+    Do While nombreArchivo <> ""
+        Dim nombreSinExt As String: nombreSinExt = Left(nombreArchivo, InStrRev(nombreArchivo, ".") - 1)
+        token = Split(nombreSinExt, "_")
+        
+        If UBound(token) >= 3 Then
+            msn = Mid(token(2), 4)
+            strFecha = token(3)
+            
+            Dim claveClasificacion As String
+            claveClasificacion = "20" & Right(strFecha, 2) & Mid(strFecha, 3, 2) & Left(strFecha, 2) & "|" & nombreArchivo
+            
+            If Not dicGrupos.Exists(msn) Then
+                dicGrupos.Add msn, New Collection
+            End If
+            dicGrupos(msn).Add claveClasificacion
+        End If
+        nombreArchivo = Dir()
+    Loop
+    
+    Dim vMsn As Variant
+    For Each vMsn In dicGrupos.Keys
+        Dim colArchivos As Collection: Set colArchivos = dicGrupos(vMsn)
+        Dim msnStr As String: msnStr = CStr(vMsn)
+        
+        Dim i As Long, j As Long, temp As String
+        For i = 1 To colArchivos.Count - 1
+            For j = i + 1 To colArchivos.Count
+                If colArchivos(i) < colArchivos(j) Then
+                    temp = colArchivos(i)
+                    colArchivos.Add colArchivos(j), before:=i
+                    colArchivos.Remove j + 1
+                    colArchivos.Add temp, before:=j
+                    colArchivos.Remove j + 1
+                End If
+            Next j
+        Next i
+        
+        Dim k As Long, archivoABorrar As String
+        
+        If listaActivos.Exists(msnStr) Then
+            If colArchivos.Count > 10 Then
+                For k = 11 To colArchivos.Count
+                    archivoABorrar = Mid(colArchivos(k), InStr(colArchivos(k), "|") + 1)
+                    fso.DeleteFile rutaHistorial & archivoABorrar
+                Next k
+                RegistrarLog "Histórico MSN " & msnStr & ": Se limitó a los 10 archivos más recientes.", rutaSalida
+            End If
+        Else
+            If colArchivos.Count > 1 Then
+                For k = 2 To colArchivos.Count
+                    archivoABorrar = Mid(colArchivos(k), InStr(colArchivos(k), "|") + 1)
+                    fso.DeleteFile rutaHistorial & archivoABorrar
+                Next k
+                RegistrarLog "ALERTA DE PRODUCCIÓN: El MSN " & msnStr & " ha dejado de aparecer en ZINF. Purgado histórico completo excepto su último registro: " & Mid(colArchivos(1), InStr(colArchivos(1), "|") + 1), rutaSalida
+            End If
+        End If
+    Next vMsn
+End Sub
+
+' SUBRUTINA: FILTRADO CRONOLÓGICO DE ARQUIVOS DE ORIGEN 1035
+Private Function Obtener1035MasReciente(rutaCarpeta As String, codigoAvion As String) As String
+    Dim patron As String, archivo As String, sinExt As String, strFecha As String, resultado As String
+    Dim partes() As String, maxFecha As Long, fechaNum As Long
+    maxFecha = 0: resultado = ""
+    
+    patron = rutaCarpeta & "1035_730_" & codigoAvion & "_*_GA-IOP_7.*"
+    archivo = Dir(patron)
+    
+    Do While archivo <> ""
+        If InStrRev(archivo, ".") > 0 Then
+            sinExt = Left(archivo, InStrRev(archivo, ".") - 1)
+            partes = Split(sinExt, "_")
+            If UBound(partes) >= 3 Then
+                strFecha = partes(3)
+                If Len(strFecha) = 6 And IsNumeric(strFecha) Then
+                    fechaNum = CLng("20" & Right(strFecha, 2) & Mid(strFecha, 3, 2) & Left(strFecha, 2))
+                    If fechaNum > maxFecha Then
+                        maxFecha = fechaNum: resultado = rutaCarpeta & archivo
+                    End If
+                End If
+            End If
+        End If
+        archivo = Dir()
+    Loop
+    Obtener1035MasReciente = resultado
+End Function
+
+' AUXILIAR: LIMPIEZA DE LLAVES
+Private Function LimpiarElementoLlave(ByVal v As Variant) As String
+    If IsError(v) Then LimpiarElementoLlave = "": Exit Function
+    Dim s As String: s = UCase(Replace(Replace(Trim(CStr(v)), Chr(160), ""), " ", ""))
+    If Len(s) > 0 And IsNumeric(s) Then
+        On Error Resume Next
+        Dim d As Double: d = CDbl(s)
+        If Err.Number = 0 Then s = CStr(d)
+        On Error GoTo 0
+    End If
+    LimpiarElementoLlave = s
+End Function
+
+' AUXILIAR: GENERADOR DE ARCHIVO LOG DE SEGUIMIENTO (.TXT)
+Private Sub RegistrarLog(mensaje As String, rutaSalida As String)
+    On Error Resume Next
+    Dim numArchivo As Integer
+    numArchivo = FreeFile
+    Open rutaSalida & "Log_Proceso_Diario.txt" For Append As #numArchivo
+    Print #numArchivo, "[" & Format(Now, "DD/MM/YYYY HH:MM:SS") & "] - " & mensaje
+    Close #numArchivo
+    On Error GoTo 0
+End Sub
