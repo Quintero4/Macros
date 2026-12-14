@@ -587,10 +587,11 @@ Sub GenerarInformeEHS(Optional ByVal rutaCarpetaWbFicheroFuenteEHS As String)
                     'resumenEHS.Cells(11, "C").Value = cantidadDeCurriculums * numeroDePersonasVerificadasQueExistenEnWsDestino
                     
                     'CON FORMULA (Se hace con formula por si Jose Luis quiere en el informe cambiar a mano el status de alguien)
-                    With wsDestino
-                         resumenEHS.Cells(12, "C").Value = "=COUNTIFS('" & .Name & "'!" & .Range(.Cells(numeroFilaComienzoDatosCursosWsDestino, "F"), .Cells(numeroDePersonasVerificadasQueExistenEnWsDestino + numeroFilaComienzoDatosCursosWsDestino, "G")).Address & ",""" & "Completed" & """) +" & _
-                                "COUNTIFS('" & .Name & "'!" & .Range(.Cells(numeroFilaComienzoDatosCursosWsDestino, "F"), .Cells(numeroDePersonasVerificadasQueExistenEnWsDestino + numeroFilaComienzoDatosCursosWsDestino, "G")).Address & ",""" & "Exempt" & """)"
-                    End With
+                   'COMENTADO PARA QUE LA LINEA C12 LEA CORRECTO
+                   'With wsDestino
+                    '     resumenEHS.Cells(12, "C").Value = "=COUNTIFS('" & .Name & "'!" & .Range(.Cells(numeroFilaComienzoDatosCursosWsDestino, "F"), .Cells(numeroDePersonasVerificadasQueExistenEnWsDestino + numeroFilaComienzoDatosCursosWsDestino, "G")).Address & ",""" & "Completed" & """) +" & _
+                     '           "COUNTIFS('" & .Name & "'!" & .Range(.Cells(numeroFilaComienzoDatosCursosWsDestino, "F"), .Cells(numeroDePersonasVerificadasQueExistenEnWsDestino + numeroFilaComienzoDatosCursosWsDestino, "G")).Address & ",""" & "Exempt" & """)"
+                    'End With
                         
                 ElseIf wsDestino.Name = "EHS MOD 1,2,3,4" Then
                 
