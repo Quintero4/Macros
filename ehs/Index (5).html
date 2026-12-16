@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <base target="_top">
+  <title>Mandatory Training</title>
+</head>
+<body>
+  <h1>Mandatory Training</h1>
+  <form id="formulario">
+    <label for="archivo">Excel de origen</label>
+    <input id="archivo" name="archivo" type="file" accept=".xlsx" required>
+    <button id="probar" type="button">Comprobar Excel</button>
+    <button id="generar" type="button">Generar PowerPoint</button>
+  </form>
+<button id="automatico" type="button">
+  Buscar últimos Excel y generar PowerPoint
+</button>
+<input id="carpetaInformes" type="file" webkitdirectory multiple hidden>
+<ul id="archivosAutomaticos"></ul>
+  <p id="estado" role="status"></p>
+  <a id="descarga" hidden>Descargar PowerPoint</a>
+  <script>
+    const formulario = document.getElementById('formulario');
+    const probar = document.getElementById('probar');
+    const generar = document.getElementById('generar');
+    const estado = document.getElementById('estado');
+    const descarga = document.getElementById('descarga');
+    let urlDescarga;
+formulario.addEventListener('submit', event => event.preventDefault());
+probar.addEventListener('click', () => ejecutarManual(true));
+generar.addEventListener('click', () => ejecutarManual(false));
+
+function ejecutarManual(soloComprobar) {
+  const archivo = document.getElementById('archivo').files[0];
+  if (!archivo) {
+    estado.textContent = 'Selecciona un archivo .xlsx.';
+    return;
+  }
+  probar.disabled = true;
+  generar.disabled = true;
+  descarga.hidden = true;
+  if (urlDescarga) {
+    URL.revokeObjectURL(urlDescarga);
+    urlDescarga = undefined;
+  }
+  function terminar(mensaje) {
+    estado.textContent = mensaje;
+    probar.disabled = false;
+    generar.disabled = false;
+  }
+  estado.textContent = 'Leyendo el archivo desde Windows…';
+  const lector = new FileReader();
+  lector.onerror = () => {
+    const detalle = lector.error ? ' ' + lector.error.message : '';
+    terminar('El navegador no pudo leer el Excel seleccionado.' + detalle);
+  };
+  lector.onload = () => {
+    const base64 = lector.result.split(',')[1];
+    estado.textContent = 'Archivo leído. Enviando a Apps Script…';
+    try {
+      google.script.run
+        .withFailureHandler(error => {
+          terminar('Apps Script no completó la solicitud: ' + error.message);
+        })
+        .withSuccessHandler(resultado => {
+          if (soloComprobar) {
+            terminar(resultado);
+            return;
+          }
+          try {
+            const binario = atob(resultado.base64);
+            const bytes = Uint8Array.from(
+              binario,
+              caracter => caracter.charCodeAt(0)
+            );
+            urlDescarga = URL.createObjectURL(
+              new Blob([bytes], { type: resultado.mimeType })
+            );
+            descarga.href = urlDescarga;
+            descarga.download = resultado.nombre;
+            descarga.hidden = false;
+            terminar('PowerPoint generado.');
+          } catch (error) {
+            terminar('Error al preparar la descarga: ' + error.message);
+          }
+        })
+        .recibirExcel(archivo.name, base64, soloComprobar);
+    } catch (error) {
+      terminar('Error al iniciar el envío: ' + error.message);
+    }
+  };
+  lector.readAsDataURL(archivo);
+}
+const automatico = document.getElementById('automatico');
+const carpetaInformes = document.getElementById('carpetaInformes');
+const archivosAutomaticos = document.getElementById('archivosAutomaticos');
+const carpetas = new Map([
+  ['0-TCO', 'TCO'],
+  ['3-Assesment', 'Assessment'],
+  ['11-Safety Culture/Informes', 'Safety Culture'],
+  ['12 - Crisis Managment/Informes', 'Crisis Management'],
+  ['9- Formacion de Mantas/Informes', 'Formación de Mantas'],
+  ['6-FOD/Informes', 'FOD'],
+  ['14 - Human Factors/Informes', 'Human Factors'],
+  ['1-CU H&S', 'CU H&S'],
+  ['7-EHS Mod 1&2/Informes', 'EHS Mod 1&2'],
+  ['13 - J&F Aviation Safety/Informes', 'Just & Fair Aviation Safety'],
+  ['15 - OnBoarding Aviation Safety/Informes', 'OnBoarding Aviation Safety'],
+  ['16- Quality Essentials/Informes', 'Quality Essentials']
+]);
+const nombresPorCurso = new Map([
+  ['TCO', ['TCO']],
+  ['Assessment', ['Assessment', 'Assesment']],
+  ['Safety Culture', ['Safety Culture']],
+  ['Crisis Management', ['Crisis Management Training', 'Crisis Management', 'Crisis Managment Training', 'Crisis Managment']],
+  ['Formación de Mantas', ['Formacion de Mantas']],
+  ['FOD', ['FOD']],
+  ['Human Factors', ['Human Factors Training', 'Human Factors']],
+  ['CU H&S', ['H&S CU', 'CU H&S', 'Health & Safety']],
+  ['EHS Mod 1&2', ['EHS', 'EHS Mod 1&2']],
+  ['Just & Fair Aviation Safety', ['Just & Fair Aviation Safety']],
+  ['OnBoarding Aviation Safety', ['OnBoarding Aviation Safety', 'OnBoardin Aviation Safety']],
+  ['Quality Essentials', ['QES CU', 'Quality Essentials']]
+]);
+const mesesDeInforme = {
+  jan: 1, ene: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4, abr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8, ago: 8,
+  sep: 9, sept: 9, set: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12, dic: 12
+};
+function normalizarNombre(nombre) {
+  return nombre.normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function fechaDelInforme(nombre, curso) {
+  const nombreNormalizado = normalizarNombre(nombre);
+  const coincidencia = nombreNormalizado.match(
+    /^(.+?)\s+([a-z]+)[.\s_-]+(\d{1,2})[.\s_-]+(\d{4})(?:\s*\(\d+\))?\.xlsx$/
+  );
+  if (!coincidencia) return null;
+  const nombreCurso = coincidencia[1].replace(/^taoa\s+/, '');
+  const permitidos = nombresPorCurso.get(curso) || [];
+  if (!permitidos.some(nombre => normalizarNombre(nombre) === nombreCurso)) {
+    return null;
+  }
+  const mes = mesesDeInforme[coincidencia[2]];
+  const dia = Number(coincidencia[3]);
+  const anio = Number(coincidencia[4]);
+  if (!mes || dia < 1 || dia > 31) return null;
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia));
+  if (fecha.getUTCMonth() !== mes - 1 || fecha.getUTCDate() !== dia) {
+    return null;
+  }
+  return fecha.getTime();
+}
+automatico.addEventListener('click', () => {
+  carpetaInformes.value = '';
+  carpetaInformes.click();
+});
+carpetaInformes.addEventListener('change', async () => {
+  const archivos = Array.from(carpetaInformes.files);
+  if (!archivos.length) return;
+  if (archivos[0].webkitRelativePath.split('/')[0] !== 'ACTUAL YEAR') {
+    estado.textContent = 'Selecciona la carpeta ACTUAL YEAR completa.';
+    return;
+  }
+  automatico.disabled = true;
+  probar.disabled = true;
+  generar.disabled = true;
+  descarga.hidden = true;
+  archivosAutomaticos.replaceChildren();
+  if (urlDescarga) {
+    URL.revokeObjectURL(urlDescarga);
+    urlDescarga = undefined;
+  }
+  try {
+    estado.textContent = 'Buscando el Excel más reciente de cada carpeta…';
+    const rutas = new Map(
+      Array.from(carpetas.keys(), ruta => [ruta.toLowerCase(), ruta])
+    );
+    const ultimos = new Map();
+const fechasElegidas = new Map();
+for (const archivo of archivos) {
+  if (!/\.xlsx$/i.test(archivo.name) || archivo.name.startsWith('~$')) {
+    continue;
+  }
+  const relativa = archivo.webkitRelativePath
+    .split('/')
+    .slice(1, -1)
+    .join('/');
+  const ruta = rutas.get(relativa.toLowerCase());
+  if (!ruta) continue;
+  const curso = carpetas.get(ruta);
+  const fecha = fechaDelInforme(archivo.name, curso);
+  if (fecha === null) continue;
+  const anterior = ultimos.get(ruta);
+  const fechaAnterior = fechasElegidas.get(ruta);
+  if (
+    !anterior ||
+    fecha > fechaAnterior ||
+    (fecha === fechaAnterior && archivo.lastModified > anterior.lastModified) ||
+    (fecha === fechaAnterior &&
+      archivo.lastModified === anterior.lastModified &&
+      archivo.name.localeCompare(anterior.name) > 0)
+  ) {
+    ultimos.set(ruta, archivo);
+    fechasElegidas.set(ruta, fecha);
+  }
+}
+const faltan = Array.from(carpetas)
+  .filter(([ruta]) => !ultimos.has(ruta))
+  .map(([ruta, curso]) => curso + ' (' + ruta + ')');
+if (faltan.length) {
+  throw new Error(
+    'No encontré un informe con el nombre y la fecha esperados en: ' +
+    faltan.join(' | ')
+  );
+}
+    const carga = [];
+    for (const [ruta, titulo] of carpetas) {
+      const archivo = ultimos.get(ruta);
+      estado.textContent = 'Leyendo ' + (carga.length + 1) + '/12: ' + archivo.name;
+      const elemento = document.createElement('li');
+      elemento.textContent = titulo + ' — ' + archivo.name;
+      archivosAutomaticos.appendChild(elemento);
+      carga.push({
+        titulo,
+        nombre: archivo.name,
+        base64: await leerExcelBase64(archivo)
+      });
+    }
+    estado.textContent = 'Enviando los 12 Excel y generando el PowerPoint…';
+    const resultado = await new Promise((resolver, rechazar) => {
+      google.script.run
+        .withSuccessHandler(resolver)
+        .withFailureHandler(rechazar)
+        .recibirExcelsAutomaticos(carga);
+    });
+    const binario = atob(resultado.base64);
+    const bytes = Uint8Array.from(
+      binario, caracter => caracter.charCodeAt(0)
+    );
+    urlDescarga = URL.createObjectURL(
+      new Blob([bytes], { type: resultado.mimeType })
+    );
+    descarga.href = urlDescarga;
+    descarga.download = resultado.nombre;
+    descarga.hidden = false;
+    estado.textContent = 'PowerPoint generado con 12 diapositivas.';
+  } catch (error) {
+    estado.textContent = 'Error: ' + error.message;
+  } finally {
+    automatico.disabled = false;
+    probar.disabled = false;
+    generar.disabled = false;
+  }
+});
+function leerExcelBase64(archivo) {
+  return new Promise((resolver, rechazar) => {
+    const lector = new FileReader();
+    lector.onload = () => resolver(lector.result.split(',')[1]);
+    lector.onerror = () => rechazar(
+      new Error('Windows no pudo leer ' + archivo.name + '.')
+    );
+    lector.onabort = () => rechazar(
+      new Error('Se canceló la lectura de ' + archivo.name + '.')
+    );
+    lector.readAsDataURL(archivo);
+  });
+}
+  </script>
+
+<!-- Pega este bloque antes de </body> en Index.html, después de su script actual. -->
+<div>
+  <label for="mtFechaTco">Fecha del informe para la prueba (opcional si aparece en el nombre)</label>
+  <input id="mtFechaTco" type="date">
+  <button id="mtProbarTco" type="button">Probar TCO en la plantilla</button>
+  <button id="mtProbarSafety" type="button">Probar Safety Culture en la plantilla</button>
+  <button id="mtProbarFod" type="button">Probar FOD en la plantilla</button>
+  <button id="mtProbarMantas" type="button">Probar Formación de Mantas en la plantilla</button>
+  <button id="mtProbarHuman" type="button">Probar Human Factors en la plantilla</button>
+  <button id="mtProbarJustFair" type="button">Probar Just &amp; Fair en la plantilla</button>
+  <button id="mtProbarCrisis" type="button">Probar Crisis Management en la plantilla</button>
+  <button id="mtProbarOnBoarding" type="button">Probar OnBoarding Aviation Safety en la plantilla</button>
+  <button id="mtProbarHealth" type="button">Probar Health &amp; Safety en la plantilla</button>
+  <button id="mtProbarQuality" type="button">Probar Quality Essentials en la plantilla</button>
+  <button id="mtProbarEhs" type="button">Probar EHS en la plantilla</button>
+  <p id="mtEstadoTco" role="status"></p>
+  <a id="mtDescargaTco" hidden>Descargar PowerPoint de prueba</a>
+</div>
+
+<script>
+(() => {
+  const pruebas = [
+    { id: 'mtProbarTco', curso: 'TCO', funcion: 'generarTcoEnPlantilla', destino: 'la diapositiva 3' },
+    { id: 'mtProbarSafety', curso: 'Safety Culture', funcion: 'generarSafetyEnPlantilla', destino: 'las diapositivas 5 (WC) y 6 (BC)' },
+    { id: 'mtProbarFod', curso: 'FOD', funcion: 'generarFodEnPlantilla', destino: 'la diapositiva 9' },
+    { id: 'mtProbarMantas', curso: 'Formación de Mantas', funcion: 'generarMantasEnPlantilla', destino: 'la diapositiva 8' },
+    { id: 'mtProbarHuman', curso: 'Human Factors', funcion: 'generarHumanFactorsEnPlantilla', destino: 'la diapositiva 11' },
+    { id: 'mtProbarJustFair', curso: 'Just & Fair Aviation Safety', funcion: 'generarJustFairEnPlantilla', destino: 'la diapositiva 14' },
+    { id: 'mtProbarCrisis', curso: 'Crisis Management', funcion: 'generarCrisisEnPlantilla', destino: 'la diapositiva 7' },
+    { id: 'mtProbarOnBoarding', curso: 'OnBoarding Aviation Safety', funcion: 'generarOnBoardingEnPlantilla', destino: 'la diapositiva 15' },
+    { id: 'mtProbarHealth', curso: 'CU H&S', funcion: 'generarHealthSafetyEnPlantilla', destino: 'las diapositivas 12 (WC) y 13 (BC)' },
+    { id: 'mtProbarQuality', curso: 'Quality Essentials', funcion: 'generarQualityEnPlantilla', destino: 'las diapositivas 16 (Team Leaders) y 17 (SteerCo)' },
+    { id: 'mtProbarEhs', curso: 'EHS Mod 1&2', funcion: 'generarEhsEnPlantilla', destino: 'las diapositivas 18, 19 y 20' }
+  ].map(prueba => ({ ...prueba, boton: document.getElementById(prueba.id) }));
+  const fechaManual = document.getElementById('mtFechaTco');
+  const estado = document.getElementById('mtEstadoTco');
+  const descarga = document.getElementById('mtDescargaTco');
+  let url;
+
+  for (const prueba of pruebas) {
+    prueba.boton.addEventListener('click', () => probarPlantilla(prueba));
+  }
+
+  async function probarPlantilla({ curso, funcion, destino }) {
+    descarga.hidden = true;
+    if (url) URL.revokeObjectURL(url);
+    url = undefined;
+
+    const archivo = document.getElementById('archivo').files[0];
+    if (!archivo) {
+      estado.textContent = 'Selecciona el Excel de ' + curso + ' con el selector de arriba.';
+      return;
+    }
+
+    const fechaNombre = typeof fechaDelInforme === 'function'
+      ? fechaDelInforme(archivo.name, curso)
+      : null;
+    const fecha = fechaManual.value || (fechaNombre === null
+      ? ''
+      : new Date(fechaNombre).toISOString().slice(0, 10));
+
+    if (!fecha) {
+      estado.textContent = 'Indica la fecha del informe de ' + curso + '.';
+      return;
+    }
+
+    pruebas.forEach(prueba => { prueba.boton.disabled = true; });
+    estado.textContent = 'Rellenando ' + destino + ' del PowerPoint original…';
+
+    try {
+      const base64 = await leerExcelBase64(archivo);
+      const resultado = await new Promise((resolver, rechazar) => {
+        const llamada = google.script.run.withSuccessHandler(resolver)
+          .withFailureHandler(rechazar);
+
+        if (typeof llamada[funcion] !== 'function') {
+          throw new Error('Actualiza el archivo de servidor de la plantilla y vuelve a abrir la URL /dev.');
+        }
+        llamada[funcion](archivo.name, base64, fecha);
+      });
+
+      const bytes = Uint8Array.from(atob(resultado.base64), c => c.charCodeAt(0));
+      url = URL.createObjectURL(new Blob([bytes], { type: resultado.mimeType }));
+      descarga.href = url;
+      descarga.download = resultado.nombre;
+      descarga.hidden = false;
+      estado.textContent = 'PowerPoint de prueba generado.';
+    } catch (error) {
+      estado.textContent = 'Error: ' + (error.message || String(error));
+    } finally {
+      pruebas.forEach(prueba => { prueba.boton.disabled = false; });
+    }
+  }
+})();
+</script>
+
+</body>
+</html>
