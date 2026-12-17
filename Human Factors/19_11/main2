@@ -1,0 +1,338 @@
+Option Explicit
+
+Public Sub GenerarInformeHumanFactors(Optional ByVal rutaCarpetaWbFicheroHumanFactors As String)
+    Dim wb As Workbook, wsInforme As Worksheet, wsListado As Worksheet
+    Dim lastRowInforme As Long, lastRowListado As Long
+    Dim pathFolder As String, pathFolder2 As String, pathFolderCV As String, filePattern As String, fullPath As String
+    Dim wbSrc As Workbook, wsSrc As Worksheet
+    Dim userHdrCol As Long, lastRowSrc As Long
+    Dim r As Long
+    Dim dictFirstRow As Object
+    Dim key As String
+    Dim wasCalc As XlCalculation
+    Dim wasScreenUpdating As Boolean, wasEvents As Boolean, wasDisplayAlerts As Boolean
+   
+    ' Nuevas variables para segunda parte (Curriculum_HumanFactors) y exportación
+    Dim wbSrc2 As Workbook, wsSrc2 As Worksheet
+    Dim fullPath2 As String, lastRowSrc2 As Long, expectedCurriculum As String
+    Dim dictCurriculum As Object
+    Dim savePath As String, baseName As String, uniqueFullPath As String
+    Dim newWb As Workbook
+   
+    wasScreenUpdating = Application.ScreenUpdating
+    wasEvents = Application.EnableEvents
+    wasCalc = Application.Calculation
+    wasDisplayAlerts = Application.DisplayAlerts
+    On Error GoTo ErrHandler
+
+    Set wb = ThisWorkbook
+    Set wsInforme = wb.Worksheets("Informe Human Factors")
+    Set wsListado = wb.Worksheets("Listado")
+   
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.Calculation = xlCalculationManual
+   
+    ' 1) Limpiar datos existentes A:H desde fila 3 hasta última fila con datos en C
+    lastRowInforme = wsInforme.Cells(wsInforme.Rows.Count, "C").End(xlUp).Row
+    If lastRowInforme < 3 Then lastRowInforme = 3
+    wsInforme.Range("A3:H" & lastRowInforme).ClearContents
+    wsInforme.Range("A3:H" & lastRowInforme).Font.Color = vbBlack
+   
+    ' 2) Rellenar Columna C (Usuario) desde Listado!A
+    lastRowListado = wsListado.Cells(wsListado.Rows.Count, "A").End(xlUp).Row
+    If lastRowListado = 1 Then
+        If Len(Trim$(CStr(wsListado.Range("A1").Value))) = 0 Then
+            Err.Raise vbObjectError + 701, , "La hoja Listado no contiene usuarios."
+        End If
+    End If
+    wsInforme.Range("C3").Resize(lastRowListado, 1).Value = _
+        wsListado.Range("A1").Resize(lastRowListado, 1).Value
+    lastRowInforme = 2 + lastRowListado
+   
+    ' 3) Abrir archivos input
+    pathFolder = "\\Spi60001.eadscasa.casa.corp\a400m san pablo\Lean_Manufacturing\10.- PCM\28. PCM\1.1.7 Macro Unificar All Learning\Output\"
+    pathFolderCV = "\\Spi60001.eadscasa.casa.corp\a400m san pablo\Lean_Manufacturing\10.- PCM\28. PCM\0. Plan de Formación\ACTUAL YEAR\14 - Human Factors\Input\"
+    filePattern = "My Team All Learning_*.xlsx"
+    fullPath = FindMostRecentFile(pathFolder, filePattern)
+    If Len(fullPath) = 0 Then
+        Err.Raise vbObjectError + 702, , "No se encontró " & filePattern & " en " & pathFolder
+    End If
+   
+    Set wbSrc = Workbooks.Open(fileName:=fullPath, ReadOnly:=True)
+    Set wsSrc = DetectSourceSheet(wbSrc, "User - User ID")
+    If wsSrc Is Nothing Then Set wsSrc = wbSrc.Worksheets(1)
+   
+    ' 4) Localizar columna "User - User ID" en la hoja origen
+    userHdrCol = FindHeaderColumn(wsSrc, "User - User ID")
+    If userHdrCol = 0 Then
+        Err.Raise vbObjectError + 703, , "Falta la columna 'User - User ID' en " & fullPath
+    End If
+   
+    lastRowSrc = wsSrc.Cells(wsSrc.Rows.Count, userHdrCol).End(xlUp).Row
+   
+    ' 5) Construir índices por usuario
+    Set dictFirstRow = CreateObject("Scripting.Dictionary")
+   
+    Dim rr As Long, k As String
+    For rr = 2 To lastRowSrc
+        k = Trim$(CStr(wsSrc.Cells(rr, userHdrCol).Value))
+        If Len(k) > 0 Then
+            If Not dictFirstRow.Exists(k) Then dictFirstRow.Add k, rr
+        End If
+    Next rr
+   
+    ' Copiar los datos del usuario desde All Learning.
+    For r = 3 To lastRowInforme
+        key = Trim$(CStr(wsInforme.Cells(r, "C").Value))
+        If dictFirstRow.Exists(key) Then
+            Dim srcRow As Long
+            srcRow = dictFirstRow(key)
+            wsInforme.Cells(r, "A").Value = wsSrc.Cells(srcRow, 1).Value
+            wsInforme.Cells(r, "B").Value = wsSrc.Cells(srcRow, 2).Value
+            wsInforme.Cells(r, "D").Value = ExtractAfterLastBackslash(CStr(wsSrc.Cells(srcRow, 18).Value))
+            wsInforme.Cells(r, "E").Value = wsSrc.Cells(srcRow, 20).Value
+        End If
+    Next r
+
+    If Not wbSrc Is Nothing Then
+        wbSrc.Close SaveChanges:=False
+        Set wbSrc = Nothing
+    End If
+
+    filePattern = "Curriculum*.xlsx"
+    fullPath2 = FindMostRecentFile(pathFolderCV, filePattern)
+    If Len(fullPath2) = 0 Then
+        Err.Raise vbObjectError + 704, , "No se encontró " & filePattern & " en " & pathFolderCV
+    End If
+
+    Debug.Print "Curriculum utilizado: " & fullPath2
+    Set wbSrc2 = Workbooks.Open(fileName:=fullPath2, ReadOnly:=True)
+    Set wsSrc2 = wbSrc2.Worksheets(1)
+    expectedCurriculum = Trim$(CStr(wsInforme.Range("F1").Value))
+    If Len(expectedCurriculum) = 0 Or _
+       StrComp(Trim$(CStr(wsSrc2.Range("A4").Value)), expectedCurriculum, vbTextCompare) <> 0 Or _
+       StrComp(Trim$(CStr(wsSrc2.Range("C5").Value)), "Employee ID", vbTextCompare) <> 0 Or _
+       StrComp(Trim$(CStr(wsSrc2.Range("G5").Value)), "Curriculum Status", vbTextCompare) <> 0 Or _
+       StrComp(Trim$(CStr(wsSrc2.Range("AS5").Value)), _
+               "Human Factors in Production. Module 10 - Completion date", vbTextCompare) <> 0 Then
+        Err.Raise vbObjectError + 705, , _
+            "El título o las columnas del Curriculum no coinciden con el informe: " & fullPath2
+    End If
+
+    lastRowSrc2 = wsSrc2.Cells(wsSrc2.Rows.Count, "C").End(xlUp).Row
+    If lastRowSrc2 < 6 Then
+        Err.Raise vbObjectError + 706, , "El Curriculum no contiene usuarios: " & fullPath2
+    End If
+    Set dictCurriculum = CreateObject("Scripting.Dictionary")
+
+    Dim status As String, fecha As Date, fechaLimite As Date
+    Dim estadoInforme As String, colorEstado As Long
+    For rr = 6 To lastRowSrc2
+        key = Trim$(CStr(wsSrc2.Cells(rr, "C").Value))
+        status = LCase$(Trim$(CStr(wsSrc2.Cells(rr, "G").Value)))
+
+        If Len(key) > 0 And (status = "completed" Or status = "completed (equivalent)") Then
+            fecha = HF_FechaCurriculum(wsSrc2.Cells(rr, "AS").Value)
+            If dictCurriculum.Exists(key) Then
+                If fecha > dictCurriculum(key) Then dictCurriculum(key) = fecha
+            Else
+                dictCurriculum.Add key, fecha
+            End If
+        End If
+    Next rr
+
+    fechaLimite = DateAdd("yyyy", -2, Date)
+    For r = 3 To lastRowInforme
+        key = Trim$(CStr(wsInforme.Cells(r, "C").Value))
+        estadoInforme = "Pending"
+        colorEstado = vbRed
+
+        If dictCurriculum.Exists(key) Then
+            fecha = dictCurriculum(key)
+            colorEstado = RGB(255, 165, 0)
+            If fecha = 0 Then
+                estadoInforme = "Completed (Sin fecha)"
+            Else
+                wsInforme.Cells(r, "G").Value = fecha
+                If fecha < fechaLimite Then
+                    estadoInforme = "Completed (Caducado)"
+                Else
+                    estadoInforme = "Completed"
+                    colorEstado = vbGreen
+                End If
+            End If
+        End If
+
+        With wsInforme.Cells(r, "F")
+            .Value = estadoInforme
+            .Font.Color = colorEstado
+        End With
+    Next r
+
+    wbSrc2.Close SaveChanges:=False
+    Set wbSrc2 = Nothing
+
+    ' === Exportar copias de pestañas a nuevo libro ===
+    pathFolder2 = "\\Spi60001.eadscasa.casa.corp\a400m san pablo\Lean_Manufacturing\10.- PCM\28. PCM\0. Plan de Formación\ACTUAL YEAR\14 - Human Factors\Informes\"
+    savePath = pathFolder2
+    baseName = "TAOA Human Factors Training " & EnglishMonthAbbrev(Month(Date)) & "." & Format(Date, "d") & "." & Format(Date, "yyyy") & ".xlsx"
+    uniqueFullPath = EnsureUniquePath(savePath, baseName)
+   
+    Set newWb = Workbooks.Add(xlWBATWorksheet)
+    ' Copiar hojas
+    wb.Worksheets("Resumen Human Factors").Copy After:=newWb.Sheets(newWb.Sheets.Count)
+    wb.Worksheets("Informe Human Factors").Copy After:=newWb.Sheets(newWb.Sheets.Count)
+    ' Eliminar hoja en blanco inicial
+    Application.DisplayAlerts = False
+    If newWb.Sheets.Count > 0 Then newWb.Sheets(1).Delete
+    Application.DisplayAlerts = wasDisplayAlerts
+
+    newWb.Worksheets("Informe Human Factors").Calculate
+    newWb.Worksheets("Resumen Human Factors").Calculate
+    newWb.SaveAs fileName:=uniqueFullPath, FileFormat:=xlOpenXMLWorkbook
+
+SafeExit:
+    Application.DisplayAlerts = wasDisplayAlerts
+    Application.Calculation = wasCalc
+    Application.EnableEvents = wasEvents
+    Application.ScreenUpdating = wasScreenUpdating
+    Exit Sub
+
+ErrHandler:
+    MsgBox "Error en GenerarInformeHumanFactors: " & Err.Number & " - " & Err.description, vbCritical
+    On Error Resume Next
+    If Not wbSrc Is Nothing Then wbSrc.Close SaveChanges:=False
+    If Not wbSrc2 Is Nothing Then wbSrc2.Close SaveChanges:=False
+    If Not newWb Is Nothing Then newWb.Close SaveChanges:=False
+    On Error GoTo 0
+    Resume SafeExit
+End Sub
+
+' --- Helpers ---
+
+Private Function HF_FechaCurriculum(ByVal valor As Variant) As Date
+    Dim texto As String, partes() As String
+    Dim dia As Long, mes As Long, anio As Long
+    Dim fecha As Date
+
+    If VarType(valor) = vbDate Then
+        HF_FechaCurriculum = DateValue(valor)
+        Exit Function
+    End If
+    If VarType(valor) <> vbString Then Exit Function
+
+    texto = Trim$(valor)
+    If Not (texto Like "##/##/####") Then Exit Function
+    partes = Split(texto, "/")
+    dia = CLng(partes(0))
+    mes = CLng(partes(1))
+    anio = CLng(partes(2))
+    If dia < 1 Or dia > 31 Or mes < 1 Or mes > 12 Or anio < 1900 Then Exit Function
+
+    fecha = DateSerial(anio, mes, dia)
+    If Day(fecha) = dia And Month(fecha) = mes And Year(fecha) = anio Then
+        HF_FechaCurriculum = fecha
+    End If
+End Function
+
+Private Function FindMostRecentFile(ByVal folderPath As String, ByVal pattern As String) As String
+    Dim fso As Object, fldr As Object, f As Object
+    Dim mostRecent As Date, resultPath As String
+   
+    On Error GoTo ExitPoint
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set fldr = fso.GetFolder(folderPath)
+   
+    mostRecent = #1/1/1900#
+    resultPath = ""
+   
+    For Each f In fldr.Files
+        If (fso.GetFileName(f.Path) Like pattern) Then
+            If f.DateLastModified > mostRecent Then
+                mostRecent = f.DateLastModified
+                resultPath = f.Path
+            End If
+        End If
+    Next f
+   
+ExitPoint:
+    FindMostRecentFile = resultPath
+End Function
+
+Private Function FindHeaderColumn(ByVal ws As Worksheet, ByVal headerText As String) As Long
+    Dim lastCol As Long, c As Long
+    lastCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
+    For c = 1 To lastCol
+        If StrComp(Trim$(CStr(ws.Cells(1, c).Value)), headerText, vbTextCompare) = 0 Then
+            FindHeaderColumn = c
+            Exit Function
+        End If
+    Next c
+    FindHeaderColumn = 0
+End Function
+
+Private Function DetectSourceSheet(ByVal wb As Workbook, ByVal headerText As String) As Worksheet
+    Dim sh As Worksheet, colIdx As Long
+    For Each sh In wb.Worksheets
+        colIdx = FindHeaderColumn(sh, headerText)
+        If colIdx > 0 Then
+            Set DetectSourceSheet = sh
+            Exit Function
+        End If
+    Next sh
+    Set DetectSourceSheet = Nothing
+End Function
+
+Private Function ExtractAfterLastBackslash(ByVal s As String) As String
+    Dim p As Long
+    p = InStrRev(s, "\")
+    If p > 0 Then
+        ExtractAfterLastBackslash = Trim$(Mid$(s, p + 1))
+    Else
+        ExtractAfterLastBackslash = Trim$(s)
+    End If
+End Function
+
+Private Function EnglishMonthAbbrev(m As Integer) As String
+    Select Case m
+        Case 1: EnglishMonthAbbrev = "Jan"
+        Case 2: EnglishMonthAbbrev = "Feb"
+        Case 3: EnglishMonthAbbrev = "Mar"
+        Case 4: EnglishMonthAbbrev = "Apr"
+        Case 5: EnglishMonthAbbrev = "May"
+        Case 6: EnglishMonthAbbrev = "Jun"
+        Case 7: EnglishMonthAbbrev = "Jul"
+        Case 8: EnglishMonthAbbrev = "Aug"
+        Case 9: EnglishMonthAbbrev = "Sep"
+        Case 10: EnglishMonthAbbrev = "Oct"
+        Case 11: EnglishMonthAbbrev = "Nov"
+        Case 12: EnglishMonthAbbrev = "Dec"
+        Case Else: EnglishMonthAbbrev = Format(Date, "mmm")
+    End Select
+End Function
+
+Private Function EnsureUniquePath(ByVal folderPath2 As String, ByVal fileName As String) As String
+    Dim fso As Object
+    Dim baseName As String, ext As String
+    Dim tryPath As String
+    Dim n As Long
+   
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    baseName = Left$(fileName, InStrRev(fileName, ".") - 1)
+    ext = Mid$(fileName, InStrRev(fileName, "."))
+   
+    tryPath = folderPath2
+    If Right$(tryPath, 1) <> "\" Then tryPath = tryPath & "\"
+    tryPath = tryPath & fileName
+   
+    n = 1
+    Do While fso.FileExists(tryPath)
+        tryPath = folderPath2
+        If Right$(tryPath, 1) <> "\" Then tryPath = tryPath & "\"
+        tryPath = tryPath & baseName & " (" & n & ")" & ext
+        n = n + 1
+    Loop
+   
+    EnsureUniquePath = tryPath
+End Function
